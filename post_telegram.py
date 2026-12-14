@@ -8,6 +8,8 @@
 필요한 GitHub Secrets
   TELEGRAM_BOT_TOKEN : BotFather 가 준 봇 토큰
   TELEGRAM_CHANNEL   : @채널아이디  (예: @dealkok)
+
+알리 자동 수집 상품(data/ali.csv)도 함께 읽는다.
 """
 import csv
 import html
@@ -24,11 +26,15 @@ SHEET_ID = os.environ.get("SHEET_ID", "1yQWZrqpCm2Vp6C95BpKVNYDVI9msB_VLSAUjB6EG
 SHEET_GID = os.environ.get("SHEET_GID", "0")
 SITE_URL = os.environ.get("SITE_URL", "https://joonkigom.github.io/dealkok/")
 STATE_PATH = os.environ.get("STATE_PATH", "data/posted.json")
+ALI_PATH = os.environ.get("ALI_PATH", "data/ali.csv")
 MAX_POSTS_PER_RUN = int(os.environ.get("MAX_POSTS_PER_RUN", "5"))
 QUIET_START, QUIET_END = 23, 7  # 한국시간 23시~07시는 발행 쉼 (다음 실행 때 올림)
 
 KST = timezone(timedelta(hours=9))
-DISCLOSURE = "이 게시물은 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다."
+DISCLOSURE = {
+    "쿠팡": "이 게시물은 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다.",
+    "알리": "이 게시물은 알리익스프레스 어필리에이트 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다.",
+}
 
 
 # ---------- 시트 ----------
@@ -38,6 +44,21 @@ def fetch_sheet():
     with urllib.request.urlopen(url, timeout=30) as r:
         text = r.read().decode("utf-8-sig")
     return list(csv.DictReader(io.StringIO(text)))
+
+
+def fetch_ali():
+    try:
+        with open(ALI_PATH, encoding="utf-8") as f:
+            return list(csv.DictReader(f))
+    except FileNotFoundError:
+        return []
+
+
+def source_of(r, link):
+    src = r.get("출처", "")
+    if src:
+        return src
+    return "알리" if "aliexpress" in link else "쿠팡"
 
 
 def num(v):
@@ -57,7 +78,10 @@ def normalize(r):
         hist.append(now)
     was = num(r.get("평소가")) or max(hist)
     qty = num(r.get("수량"))
+    link = r.get("링크", "")
     return {
+        "id": r.get("상품ID", ""),
+        "src": source_of(r, link),
         "name": r.get("상품명", ""),
         "cat": r.get("카테고리", "") or "기타",
         "now": now,
@@ -65,7 +89,7 @@ def normalize(r):
         "qty": qty,
         "unit": r.get("단위", "") or "개",
         "img": r.get("이미지", ""),
-        "link": r.get("링크", ""),
+        "link": link,
         "point": r.get("추천포인트", ""),
         "show": (r.get("노출", "Y") or "Y").upper() != "N",
         "pct": round((1 - now / was) * 100) if was > now else 0,
@@ -74,6 +98,8 @@ def normalize(r):
 
 
 def key_of(it):
+    if it["id"]:
+        return f"ali:{it['id']}"
     return it["link"] or it["name"]
 
 
@@ -102,14 +128,14 @@ def build_text(it, reason):
         lines.append(f"({e(it['unit'])}당 {won(round(it['now'] / it['qty']))})")
     if it["point"]:
         lines += ["", f"💡 {e(it['point'])}"]
-    lines += ["", f"<i>가격은 확인 시점 기준이며 바뀔 수 있어요.</i>", f"<i>{DISCLOSURE}</i>"]
+    lines += ["", f"<i>가격은 확인 시점 기준이며 바뀔 수 있어요.</i>", f"<i>{DISCLOSURE.get(it['src'], DISCLOSURE['쿠팡'])}</i>"]
     return "\n".join(lines)
 
 
 def build_buttons(it):
     rows = []
     if it["link"].startswith("http"):
-        rows.append([{"text": "🛒 쿠팡에서 지금 가격 보기", "url": it["link"]}])
+        rows.append([{"text": f"🛒 {it['src']}에서 지금 가격 보기", "url": it["link"]}])
     rows.append([{"text": "📊 딜콕에서 다른 딜 보기", "url": SITE_URL}])
     return {"inline_keyboard": rows}
 
@@ -178,10 +204,15 @@ def main():
         print(f"조용한 시간({hour}시)이라 발행을 쉽니다.")
         return 0
 
-    items = [normalize(r) for r in fetch_sheet()]
+    try:
+        rows = fetch_sheet()
+    except Exception as e:  # 시트가 안 열려도 알리 상품은 발행
+        print("시트 읽기 실패:", e)
+        rows = []
+    items = [normalize(r) for r in rows + fetch_ali()]
     state = load_state()
     todo = pick(items, state)
-    print(f"시트 상품 {len(items)}개, 발행 대상 {len(todo)}개")
+    print(f"상품 {len(items)}개(시트 {len(rows)}개 + 알리 {len(items) - len(rows)}개), 발행 대상 {len(todo)}개")
 
     posted = 0
     for it, reason in todo[:MAX_POSTS_PER_RUN]:

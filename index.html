@@ -125,7 +125,7 @@ footer p+p{margin-top:6px}
     </label>
   </div>
 </header>
-<div class="notice"><div class="wrap">이 사이트는 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다.</div></div>
+<div class="notice"><div class="wrap">이 사이트는 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다. 알리익스프레스 어필리에이트 활동으로도 수수료를 제공받습니다.</div></div>
 
 <main class="wrap">
   <section class="hero">
@@ -155,7 +155,7 @@ footer p+p{margin-top:6px}
 <footer>
   <div class="wrap">
     <p><b>딜콕</b> · 좋은 딜만 콕</p>
-    <p>이 사이트는 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다.</p>
+    <p>이 사이트는 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다. 알리익스프레스 어필리에이트 활동으로도 수수료를 제공받습니다.</p>
     <p>표시된 가격은 확인 시점 기준이며 판매처 사정에 따라 실시간으로 바뀔 수 있습니다. 구매 전 판매 페이지에서 최종 가격을 확인하세요.</p>
   </div>
 </footer>
@@ -171,6 +171,7 @@ footer p+p{margin-top:6px}
 const CONFIG = {
   SHEET_ID: "1yQWZrqpCm2Vp6C95BpKVNYDVI9msB_VLSAUjB6EGmYc",
   SHEET_GID: "0",        // 시트 탭 번호 (주소의 gid= 값)
+  ALI_CSV: "data/ali.csv", // 알리 자동 수집 상품
 };
 
 /* 시트가 연결되지 않았을 때 보여줄 미리보기 데이터 */
@@ -182,7 +183,7 @@ const SAMPLE_CSV = `상품명,카테고리,현재가,평소가,수량,단위,이
 "[샘플] 즉석밥 210g x 24개",식품,21900,25900,24,개,,#,"1개당 912원. 비상식량으로 쟁여두기 좋은 타이밍.","25900,24900,25900,23900,25900,22900,21900",Y,2026-10-05
 "[샘플] 아기 물티슈 캡형 100매 x 10팩",육아,13900,16900,10,팩,,#,"1팩당 1,390원. 평소 가격보다 3천원 저렴해요.","16900,16900,15900,16900,14900,16900,13900",Y,2026-10-04`;
 
-const EMOJI = {"생수·음료":"💧","생활용품":"🧺","디지털":"🎧","식품":"🍚","육아":"🍼","뷰티":"🧴","주방":"🍳","반려동물":"🐶"};
+const EMOJI = {"수납·정리":"🗂️","청소":"🧽","욕실":"🛁","조명":"💡","생수·음료":"💧","생활용품":"🧺","디지털":"🎧","식품":"🍚","육아":"🍼","뷰티":"🧴","주방":"🍳","반려동물":"🐶"};
 
 /* ---------- CSV ---------- */
 function parseCSV(text){
@@ -212,6 +213,7 @@ function normalize(r){
   return {
     name:r["상품명"],cat:r["카테고리"]||"기타",now,was,qty,unit:r["단위"]||"개",
     img:r["이미지"],link:r["링크"]||"#",point:r["추천포인트"],hist,
+    src:r["출처"]||(/aliexpress/.test(r["링크"]||"")?"알리":"쿠팡"),
     show:(r["노출"]||"Y").toUpperCase()!=="N",date:r["등록일"]||"",
     pct:was>now?Math.round((1-now/was)*100):0,
     isLow:now<=min && hist.length>2,
@@ -300,8 +302,8 @@ function openModal(it){
       <div><span>최고가</span><b>${won(it.max)}</b></div>
     </div>
     ${it.point?`<div class="point">💡 ${esc(it.point)}</div>`:""}
-    <a class="cta" href="${esc(it.link)}" target="_blank" rel="sponsored nofollow noopener">쿠팡에서 지금 가격 보기</a>
-    <p class="fine">쿠팡 파트너스 활동의 일환으로 수수료를 제공받습니다 · 가격은 실시간으로 바뀔 수 있습니다</p>`;
+    <a class="cta" href="${esc(it.link)}" target="_blank" rel="sponsored nofollow noopener">${it.src==="알리"?"알리익스프레스":"쿠팡"}에서 지금 가격 보기</a>
+    <p class="fine">${it.src==="알리"?"알리익스프레스 어필리에이트":"쿠팡 파트너스"} 활동의 일환으로 수수료를 제공받습니다 · 가격은 실시간으로 바뀔 수 있습니다</p>`;
   $("#modal").classList.add("open");
 }
 function closeModal(){$("#modal").classList.remove("open");}
@@ -327,7 +329,14 @@ async function load(){
       csv=await r.text();
     }catch(e){console.warn("시트 로드 실패",e);failed=true;csv="";}
   }
-  items=csv?parseCSV(csv).map(normalize).filter(i=>i.name&&i.now):[];
+  let rows=csv?parseCSV(csv):[];
+  if(!sample&&CONFIG.ALI_CSV){
+    try{
+      const r=await fetch(`${CONFIG.ALI_CSV}?t=${Date.now()}`,{cache:"no-store"});
+      if(r.ok){const t=await r.text(); if(t.trim()) rows=rows.concat(parseCSV(t)); failed=failed&&!rows.length;}
+    }catch(e){console.warn("알리 상품 로드 실패",e);}
+  }
+  items=rows.map(normalize).filter(i=>i.name&&i.now);
   $("#sampleNote").style.display=sample?"block":"none";
   renderStats();renderChips();render();
   if(failed) $("#grid").innerHTML=`<div class="empty">상품을 불러오지 못했어요. 잠시 후 새로고침해 주세요.</div>`;
