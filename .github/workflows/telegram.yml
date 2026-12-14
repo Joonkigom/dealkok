@@ -3,6 +3,7 @@ name: 텔레그램 자동 발행
 on:
   schedule:
     - cron: "*/30 * * * *"
+    - cron: "17 3 1 * *"   # 매달 1일: 60일 비활동으로 꺼지지 않게 다시 켜기
   workflow_dispatch:
     inputs:
       force:
@@ -18,7 +19,19 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  keepalive:
+    if: github.event.schedule == '17 3 1 * *'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: 자동 발행 다시 켜기 (비활동 꺼짐 방지)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/telegram.yml/enable"
+
   post:
+    if: github.event.schedule != '17 3 1 * *'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
